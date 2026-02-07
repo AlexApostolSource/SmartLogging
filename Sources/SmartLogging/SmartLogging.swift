@@ -1,85 +1,122 @@
-// The Swift Programming Language
-// https://docs.swift.org/swift-book
-
 import OSLog
 import Foundation
 
+// MARK: - Protocols
+
+/// Defines the essential logging operations.
+/// Conforms to `Sendable` for safe concurrent access.
 public protocol SmartLoggingProtocol: Sendable {
-    func logDebug(_ metadata: LogMetadata) async
-    func logDefault(_ metadata: LogMetadata) async
-    func logInfo(_ metadata: LogMetadata) async
-    func logWarning(_ metadata: LogMetadata) async
-    func logError(_ metadata: LogMetadata) async
-    func logFault(_ metadata: LogMetadata) async
-    func log(_ metadata: SmartLogMetadata) async
+	func logDebug(_ metadata: LogMetadata)
+	func logDefault(_ metadata: LogMetadata)
+	func logInfo(_ metadata: LogMetadata)
+	func logWarning(_ metadata: LogMetadata)
+	func logError(_ metadata: LogMetadata)
+	func logFault(_ metadata: LogMetadata)
+	func log(_ metadata: SmartLogMetadata)
 }
 
-public protocol SmartConfigLoggingProtocol: Sendable, SmartLoggingProtocol {
-    /// Updates the logger instance in a thread-safe manner.
-    /// If a log is sent while the logger is being updated, the log will be handled by whichever
-    /// logger instance is active when the lock is acquired.
-    /// No logs will be lost or corrupted, but the specific logger used for concurrent operations cannot be guaranteed.
-    func config(config: SmartLogging) async
-    func setGlobalLogLevel(_ level: LogLevel) async
-}
+// MARK: - Implementation
 
-public final actor SmartLogging: SmartLoggingProtocol {
-    public static let shared = SmartLogging()
-    private var logger: SmartLogger
-    public var logLevel: LogLevel {
-        return currentLogLevel
-    }
-    private var currentLogLevel: LogLevel = .default
+/// A thread-safe, high-performance logger implementing the Producer-Consumer pattern.
+///
+/// Uses an `AsyncStream` to decouple log submission (Producer) from processing (Consumer).
+/// - **Non-blocking:** Public methods yield in O(1) time.
+/// - **Safe:** A single detached background task processes logs sequentially, preventing race conditions.
+/// - **Efficient:** Eliminates thread explosion and UI blocking common in unstructured concurrency.
+public struct SmartLogging: SmartLoggingProtocol, Sendable {
 
-    private init(logger: SmartLogger = Logger()) {
-        self.logger = logger
-    }
+	// MARK: - Internal Types
 
-    /// Updates the logger instance in a thread-safe manner.
-    /// If a log is sent while the logger is being updated, the log will be handled by whichever
-    /// logger instance is active when the lock is acquired.
-    /// No logs will be lost or corrupted, but the specific logger used for concurrent operations cannot be guaranteed.
-    public func config(config: SmartLogger) {
-        logger = config
-    }
+	/// Serialized events processed by the worker task.
+	private enum LogAction {
+		case standard(SmartLogMetadata)
+		case setLevel(LogLevel)
+	}
 
-    public func setGlobalLogLevel(_ level: LogLevel) {
-        currentLogLevel = level
-    }
+	// MARK: - State Properties
 
-    public func log(_ metadata: SmartLogMetadata) async {
-        if metadata.logLevel >= currentLogLevel {
-            logger.log(metadata)
-        }
-    }
+	/// The current global log filtering level.
+	public let logLevel: LogLevel
 
-    public func logDebug(_ metadata: LogMetadata) async {
-        await log(
-            SmartLogMetadata(
-                logLevel: .debug,
-                logMetadata: metadata,
-                logger: metadata.logger ?? logger
-            )
-        )
-    }
+	// MARK: - Stream Components
 
-    public func logDefault(_ metadata: LogMetadata) async {
-        await log(SmartLogMetadata(logLevel: .default, logMetadata: metadata, logger: metadata.logger ?? logger))
-    }
+	/// The stream buffer entry point.
+	private let continuation: AsyncStream<LogAction>.Continuation
 
-    public func logInfo(_ metadata: LogMetadata) async {
-        await log(SmartLogMetadata(logLevel: .info, logMetadata: metadata, logger: metadata.logger ?? logger))
-    }
+	/// The single long-lived background task that consumes the stream.
+	private let workerTask: Task<Void, Never>
 
-    public func logWarning(_ metadata: LogMetadata) async {
-        await log(SmartLogMetadata(logLevel: .warning, logMetadata: metadata, logger: metadata.logger ?? logger))
-    }
+	// MARK: - Initialization
 
-    public func logError(_ metadata: LogMetadata) async {
-        await log(SmartLogMetadata(logLevel: .error, logMetadata: metadata, logger: metadata.logger ?? logger))
-    }
+	public init(initialLogger: SmartLogger = Logger(), logLevel: LogLevel = .error) {
+		self.logLevel = logLevel
+		let (stream, continuation) = AsyncStream.makeStream(of: LogAction.self)
+		self.continuation = continuation
 
-    public func logFault(_ metadata: LogMetadata) async {
-        await log(SmartLogMetadata(logLevel: .fault, logMetadata: metadata, logger: metadata.logger ?? logger))
-    }
+		// Launch the consumer task.
+		// Runs on a detached priority to avoid inheriting the caller's context (e.g., MainActor).
+		self.workerTask = Task.detached(priority: .utility) {
+
+			// Local state isolation eliminates the need for locks during processing.
+			var activeLogger = initialLogger
+			var activeLevel = LogLevel.default
+
+			for await action in stream {
+				switch action {
+				case .standard(let metadata):
+					if metadata.logLevel >= activeLevel {
+						let targetLogger = metadata.logger ?? activeLogger
+						targetLogger.log(metadata)
+					}
+
+				case .setLevel(let newLevel):
+					activeLevel = newLevel
+				}
+			}
+		}
+	}
+
+	// MARK: - Logging API
+
+	// All logging methods yield to the stream immediately (Fire-and-Forget).
+
+	public func logDebug(_ metadata: LogMetadata) {
+		continuation.yield(.standard(SmartLogMetadata(
+			logLevel: .debug, logMetadata: metadata, logger: metadata.logger
+		)))
+	}
+
+	public func logDefault(_ metadata: LogMetadata) {
+		continuation.yield(.standard(SmartLogMetadata(
+			logLevel: .default, logMetadata: metadata, logger: metadata.logger
+		)))
+	}
+
+	public func logInfo(_ metadata: LogMetadata) {
+		continuation.yield(.standard(SmartLogMetadata(
+			logLevel: .info, logMetadata: metadata, logger: metadata.logger
+		)))
+	}
+
+	public func logWarning(_ metadata: LogMetadata) {
+		continuation.yield(.standard(SmartLogMetadata(
+			logLevel: .warning, logMetadata: metadata, logger: metadata.logger
+		)))
+	}
+
+	public func logError(_ metadata: LogMetadata) {
+		continuation.yield(.standard(SmartLogMetadata(
+			logLevel: .error, logMetadata: metadata, logger: metadata.logger
+		)))
+	}
+
+	public func logFault(_ metadata: LogMetadata) {
+		continuation.yield(.standard(SmartLogMetadata(
+			logLevel: .fault, logMetadata: metadata, logger: metadata.logger
+		)))
+	}
+
+	public func log(_ metadata: SmartLogMetadata) {
+		continuation.yield(.standard(metadata))
+	}
 }
