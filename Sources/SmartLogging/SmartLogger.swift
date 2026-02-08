@@ -12,21 +12,21 @@ public protocol SmartLogger {
     func log(_ metadata: SmartLogMetadata)
     init(subsystem: String, category: String)
     init()
-    var logQueue: DispatchQueue { get }
 }
 
 extension Logger: SmartLogger {
-    private static let logQueue = DispatchQueue(label: "com.smartLogging.logger")
-    public var logQueue: DispatchQueue {
-        Logger.logQueue
-    }
-
     public func log(_ metadata: SmartLogMetadata) {
-        logQueue.async {
-            log(
-                level: metadata.logLevel.asOSLogLevel,
-                "\(metadata.logMetadata.message)  \(metadata.logMetadata.properties)"
-            )
-        }
+		if let subsystem = metadata.logMetadata.subsystem {
+			let logger = Logger(subsystem: subsystem.name, category: subsystem.category.name)
+			logger.log(
+				level: metadata.logLevel.asOSLogLevel,
+				"\(metadata.logMetadata.message)  \(metadata.logMetadata.properties)"
+			)
+		} else {
+			self.log(
+				level: metadata.logLevel.asOSLogLevel,
+				"\(metadata.logMetadata.message)  \(metadata.logMetadata.properties)"
+			)
+		}
     }
 }

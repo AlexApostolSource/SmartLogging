@@ -23,14 +23,13 @@ public protocol SmartLoggingProtocol: Sendable {
 /// - **Non-blocking:** Public methods yield in O(1) time.
 /// - **Safe:** A single detached background task processes logs sequentially, preventing race conditions.
 /// - **Efficient:** Eliminates thread explosion and UI blocking common in unstructured concurrency.
-public struct SmartLogging: SmartLoggingProtocol, Sendable {
+public final class SmartLogging: SmartLoggingProtocol, Sendable {
 
 	// MARK: - Internal Types
 
 	/// Serialized events processed by the worker task.
-	private enum LogAction {
+	public enum LogAction {
 		case standard(SmartLogMetadata)
-		case setLevel(LogLevel)
 	}
 
 	// MARK: - State Properties
@@ -48,9 +47,16 @@ public struct SmartLogging: SmartLoggingProtocol, Sendable {
 
 	// MARK: - Initialization
 
-	public init(initialLogger: SmartLogger = Logger(), logLevel: LogLevel = .error) {
+	public init(
+		initialLogger: SmartLogger = Logger(),
+		logLevel: LogLevel,
+		bufferingPolicy: AsyncStream<LogAction>.Continuation.BufferingPolicy = .unbounded
+	) {
 		self.logLevel = logLevel
-		let (stream, continuation) = AsyncStream.makeStream(of: LogAction.self)
+		let (stream, continuation) = AsyncStream.makeStream(
+			of: LogAction.self,
+			bufferingPolicy: bufferingPolicy
+		)
 		self.continuation = continuation
 
 		// Launch the consumer task.
@@ -59,21 +65,22 @@ public struct SmartLogging: SmartLoggingProtocol, Sendable {
 
 			// Local state isolation eliminates the need for locks during processing.
 			var activeLogger = initialLogger
-			var activeLevel = LogLevel.default
 
 			for await action in stream {
 				switch action {
 				case .standard(let metadata):
-					if metadata.logLevel >= activeLevel {
+					if metadata.logLevel >= logLevel {
 						let targetLogger = metadata.logger ?? activeLogger
 						targetLogger.log(metadata)
 					}
-
-				case .setLevel(let newLevel):
-					activeLevel = newLevel
 				}
 			}
 		}
+	}
+
+	deinit {
+		continuation.finish()
+		workerTask.cancel()
 	}
 
 	// MARK: - Logging API
