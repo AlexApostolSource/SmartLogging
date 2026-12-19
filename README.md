@@ -1,107 +1,110 @@
 # SmartLogging
 
-SmartLogging is a Swift Package Manager (SPM) library designed to provide advanced and customizable logging functionality for Swift projects.
+A small logging library for Swift apps. You call it from any context without `await`; a single background task writes the logs in order.
 
 ## Features
 
-- Lightweight and easy to integrate with any Swift project.
-- Flexible, async-safe, and extensible logging system.
-- Supports log levels (default, debug, info, warning, error, fault).
-- Easily configure subsystem/category and global log level.
-- Suitable for use in iOS, macOS, and other Swift-based environments.
-- Licensed under the MIT License.
+- Non-blocking: log calls return immediately and are processed off the caller's thread.
+- Ordered: one worker task handles every message of an instance, one at a time.
+- Six levels, with a minimum level per instance.
+- Optional subsystem and category for each message, to filter in Console.
+- Uses Apple's `Logger` by default, or any type that conforms to `SmartLogger`.
+- Configurable buffering policy.
+
+## Requirements
+
+- iOS 15 or macOS 14
+- Swift 5.9 or later
 
 ## Installation
 
-Add SmartLogging to your project using Swift Package Manager:
-
-1. In Xcode, go to **File > Add Packages...**
-2. Enter the repository URL:  
-   `https://github.com/AlexApostolSource/SmartLogging`
-3. Select the version or branch you wish to use.
-
-Or add it directly to your `Package.swift` dependencies:
+In Xcode, choose **File > Add Package Dependencies** and enter `https://github.com/AlexApostolSource/SmartLogging.git`, or add it to your `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/AlexApostolSource/SmartLogging.git", from: "1.0.0")
+dependencies: [
+    .package(url: "https://github.com/AlexApostolSource/SmartLogging.git", from: "3.0.0")
+]
 ```
 
 ## Usage
 
-### Basic Usage
-
 ```swift
+import OSLog
 import SmartLogging
 
-// Configure the global logger (optional, uses OSLog.Logger by default)
-let logger: SmartLogger = Logger(subsystem: "com.example.app", category: "network")
-await SmartLogging.shared.config(config: logger)
-
-// Set the global log level (default is .default)
-await SmartLogging.shared.setGlobalLogLevel(.debug)
-
-// Create log metadata
-let meta = LogMetadata(properties: ["endpoint": "/api/v1/data"], message: "Fetching remote data")
-
-// Log at specific levels
-await SmartLogging.shared.logDebug(meta)
-await SmartLogging.shared.logInfo(meta)
-await SmartLogging.shared.logWarning(meta)
-await SmartLogging.shared.logError(meta)
-await SmartLogging.shared.logFault(meta)
-```
-
-### Adding Custom Properties
-
-```swift
-let meta = LogMetadata(
-    properties: ["userID": 123, "action": "login"],
-    message: "User login requested"
+let logging = SmartLogging(
+    initialLogger: Logger(subsystem: "com.example.app", category: "general"),
+    logLevel: .info
 )
-await SmartLogging.shared.logInfo(meta)
+
+logging.logInfo(LogMetadata(properties: ["endpoint": "/v1/orders"], message: "Fetching orders"))
+logging.logDebug(LogMetadata(properties: [:], message: "Dropped: below .info"))
 ```
 
-### Setting Log Level
+Keep the instance alive for as long as you need it, for example in your dependency container. When it is released, its worker is cancelled and messages still in the buffer can be lost.
+
+### Subsystem and category
 
 ```swift
-await SmartLogging.shared.setGlobalLogLevel(.info)
+struct Category: SmartLoggingCategory {
+    let name: String
+}
+
+struct Subsystem: SmartLoggingSubsystem {
+    let name: String
+    let category: SmartLoggingCategory
+}
+
+let payments = Subsystem(name: "com.example.app", category: Category(name: "payments"))
+
+logging.logError(
+    LogMetadata(properties: ["code": 402], message: "Payment rejected", subsystem: payments)
+)
 ```
 
-Only logs with a level of `.info` or higher will be output.
+### Custom logger
 
-### Custom Logger
-
-You can provide your own `SmartLogger` implementation if you want custom handling (e.g., for unit tests or file logging):
+Conform to `SmartLogger` to send logs somewhere else, such as a file or a test double:
 
 ```swift
-final class MyCustomLogger: SmartLogger {
+struct PrintLogger: SmartLogger {
+    init() {}
+    init(subsystem: String, category: String) {}
+
     func log(_ metadata: SmartLogMetadata) {
         print("[\(metadata.logLevel)] \(metadata.logMetadata.message)")
     }
-    required init(subsystem: String, category: String) {}
-    required init() {}
-    var logQueue: DispatchQueue = .main
 }
-await SmartLogging.shared.config(config: MyCustomLogger())
+
+let console = SmartLogging(initialLogger: PrintLogger(), logLevel: .debug)
 ```
 
-## Log Levels
+You can also pass a `logger` in a single `LogMetadata` to override the instance's logger for that message.
 
-- `.default`
-- `.debug`
-- `.info`
-- `.warning`
-- `.error`
-- `.fault`
+### Buffering
 
-## Types
+Messages are buffered without a limit by default. If you log in bursts and prefer to cap memory, keep only the newest ones:
 
-- `LogMetadata`: Attach arbitrary properties and a message.
-- `SmartLogMetadata`: Used internally, wraps `LogMetadata` with level, logger, and console logging options.
+```swift
+let capped = SmartLogging(logLevel: .debug, bufferingPolicy: .bufferingNewest(500))
+```
+
+## Levels
+
+From lowest to highest: `.default`, `.debug`, `.info`, `.warning`, `.error`, `.fault`.
+
+`OSLogType` has no warning level, so `.warning` is written as `.info`.
+
+## Migrating from 2.x
+
+| 2.x | 3.0 |
+| --- | --- |
+| `SmartLogging.shared` | Create and inject your own `SmartLogging` instance |
+| `await shared.config(config:)` | `SmartLogging(initialLogger:logLevel:)` |
+| `await shared.setGlobalLogLevel(_:)` | Set `logLevel` when you create the instance |
+| `await logging.logInfo(_:)` | `logging.logInfo(_:)`, without `await` |
+| `logQueue` in `SmartLogger` | Removed; delete it from your custom loggers |
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
-
----
-Created by [AlexApostolSource](https://github.com/AlexApostolSource)
+[MIT](LICENSE)

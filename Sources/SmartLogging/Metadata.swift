@@ -36,7 +36,7 @@ public struct LogMetadata {
         properties: [String: Any],
         message: String,
         logger: SmartLogger? = nil,
-		subsystem: SmartLoggingSubsystem? = nil
+        subsystem: SmartLoggingSubsystem? = nil
     ) {
         self.properties = properties
         self.message = message

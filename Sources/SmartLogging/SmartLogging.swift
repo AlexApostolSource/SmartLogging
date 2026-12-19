@@ -23,7 +23,7 @@ public protocol SmartLoggingProtocol: Sendable {
 /// - **Non-blocking:** Public methods yield in O(1) time.
 /// - **Safe:** A single detached background task processes logs sequentially, preventing race conditions.
 /// - **Efficient:** Eliminates thread explosion and UI blocking common in unstructured concurrency.
-public final class SmartLogging: SmartLoggingProtocol, Sendable {
+public final class SmartLogging: SmartLoggingProtocol {
 
 	// MARK: - Internal Types
 
@@ -63,14 +63,11 @@ public final class SmartLogging: SmartLoggingProtocol, Sendable {
 		// Runs on a detached priority to avoid inheriting the caller's context (e.g., MainActor).
 		self.workerTask = Task.detached(priority: .utility) {
 
-			// Local state isolation eliminates the need for locks during processing.
-			var activeLogger = initialLogger
-
 			for await action in stream {
 				switch action {
 				case .standard(let metadata):
 					if metadata.logLevel >= logLevel {
-						let targetLogger = metadata.logger ?? activeLogger
+						let targetLogger = metadata.logger ?? initialLogger
 						targetLogger.log(metadata)
 					}
 				}

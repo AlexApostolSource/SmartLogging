@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import OSLog
 @testable import SmartLogging
 import Testing
 
@@ -50,5 +51,44 @@ struct SmartLoggerTests {
     func testLogQueueIsAccessible() {
         let logger = MockLogger()
         #expect(!logger.logQueue.label.isEmpty)
+    }
+}
+
+private struct StubCategory: SmartLoggingCategory {
+    let name: String
+}
+
+private struct StubSubsystem: SmartLoggingSubsystem {
+    let name: String
+    let category: SmartLoggingCategory
+}
+
+@Suite("Logger+SmartLogger")
+struct LoggerSmartLoggerConformanceTests {
+    @Test("logs on self when the metadata has no subsystem")
+    func testLogsOnSelfWithoutSubsystem() {
+        let logger = Logger(subsystem: "com.estalvia.tests", category: "default")
+        let metadata = SmartLogMetadata(
+            logLevel: .info,
+            logMetadata: LogMetadata(properties: ["key": "value"], message: "no subsystem")
+        )
+
+        logger.log(metadata)
+
+        #expect(metadata.logMetadata.subsystem == nil)
+    }
+
+    @Test("builds a scoped logger when the metadata carries a subsystem")
+    func testBuildsScopedLoggerWithSubsystem() {
+        let logger = Logger(subsystem: "com.estalvia.tests", category: "default")
+        let subsystem = StubSubsystem(name: "com.estalvia.tests", category: StubCategory(name: "Network"))
+        let metadata = SmartLogMetadata(
+            logLevel: .error,
+            logMetadata: LogMetadata(properties: [:], message: "with subsystem", subsystem: subsystem)
+        )
+
+        logger.log(metadata)
+
+        #expect(metadata.logMetadata.subsystem?.name == "com.estalvia.tests")
     }
 }

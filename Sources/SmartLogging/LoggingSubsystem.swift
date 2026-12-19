@@ -23,7 +23,6 @@ public protocol SmartLoggingSubsystem {
 	var category: SmartLoggingCategory { get }
 }
 
-
 /// Defines the identity of a logging source within the unified logging system.
 ///
 /// Use this protocol to organize logs by module and functionality, enabling effective filtering

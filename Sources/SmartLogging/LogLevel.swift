@@ -6,7 +6,7 @@
 //
 import OSLog
 
-public enum LogLevel: Int, Comparable {
+public enum LogLevel: Int, Comparable, Sendable {
     case `default` = 0
     case debug
     case info
@@ -19,7 +19,7 @@ public enum LogLevel: Int, Comparable {
     }
 }
 
-public enum ConsoleLogging {
+public enum ConsoleLogging: Sendable {
     case active
     case inactive
 }
